@@ -1,0 +1,21 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>recovery_planner</name>
+  <version>0.0.1</version>
+  <description>Contact-implicit trajectory optimization of fall recoveries for the Unitree G1: centroidal dynamics on a spring floor, solved with OCS2's SQP solver.</description>
+  <maintainer email="noreply@example.com">Instinctive Safe Recovery Filter authors</maintainer>
+  <license>see the repository</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <depend>ocs2_core</depend>
+  <depend>ocs2_oc</depend>
+  <depend>ocs2_sqp</depend>
+  <depend>ocs2_centroidal_model</depend>
+  <depend>ocs2_pinocchio_interface</depend>
+  <depend>humanoid_common_mpc</depend>
+  <depend>humanoid_centroidal_mpc</depend>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>

@@ -1,0 +1,227 @@
+diff --git a/deploy/include/FSM/FSMState.h b/deploy/include/FSM/FSMState.h
+index cbbc2af..2ca7774 100644
+--- a/deploy/include/FSM/FSMState.h
++++ b/deploy/include/FSM/FSMState.h
+@@ -44,6 +44,30 @@ public:
+             }
+         }
+ 
++        // optional keyboard transitions, e.g. key_transitions: {FixStand: "f"} (single characters; for the simulator
++        // and for a terminal next to the robot). The joystick transitions above are unchanged.
++        auto key_transitions = param::config["FSM"][state_string]["key_transitions"];
++        if(key_transitions)
++        {
++            auto key_map = key_transitions.as<std::map<std::string, std::string>>();
++            for(auto it = key_map.begin(); it != key_map.end(); ++it)
++            {
++                if(!FSMStringMap.right.count(it->first))
++                {
++                    spdlog::warn("FSM State_'{}' not found in FSMStringMap!", it->first);
++                    continue;
++                }
++                int fsm_id = FSMStringMap.right.at(it->first);
++                std::string key = it->second;
++                registered_checks.emplace_back(
++                    std::make_pair(
++                        [key]()->bool{ return FSMState::keyboard && FSMState::keyboard->on_pressed && FSMState::keyboard->key() == key; },
++                        fsm_id
++                    )
++                );
++            }
++        }
++
+         // register for all states
+         registered_checks.emplace_back(
+             std::make_pair(
+diff --git a/deploy/include/isaaclab/algorithms/algorithms.h b/deploy/include/isaaclab/algorithms/algorithms.h
+index 3e66adb..a63f6e8 100644
+--- a/deploy/include/isaaclab/algorithms/algorithms.h
++++ b/deploy/include/isaaclab/algorithms/algorithms.h
+@@ -6,6 +6,8 @@
+ #include "onnxruntime_cxx_api.h"
+ #include <iostream>
+ #include <mutex>
++#include <unordered_map>
++#include <cstring>
+ 
+ namespace isaaclab
+ {
+@@ -20,10 +22,19 @@ public:
+         std::lock_guard<std::mutex> lock(act_mtx_);
+         return action;
+     }
++
++    // Every output after the first (the action), by its ONNX name, from the last act() call.
++    // Empty for single-output models. State_SafeRecovery uses it for "h_hat" and "latch_out".
++    std::unordered_map<std::string, std::vector<float>> get_outputs()
++    {
++        std::lock_guard<std::mutex> lock(act_mtx_);
++        return outputs;
++    }
+     
+     std::vector<float> action;
+ protected:
+     std::mutex act_mtx_;
++    std::unordered_map<std::string, std::vector<float>> outputs;
+ };
+ 
+ class OrtRunner : public Algorithms
+@@ -52,11 +63,15 @@ public:
+             input_sizes.push_back(size);
+         }
+ 
+-        // Get output shape
+-        Ort::TypeInfo output_type = session->GetOutputTypeInfo(0);
+-        output_shape = output_type.GetTensorTypeAndShapeInfo().GetShape();
+-        auto output_name = session->GetOutputNameAllocated(0, allocator);
+-        output_names.push_back(output_name.release());
++        // Get output shapes and names: output 0 is the action; any further outputs are kept by name (get_outputs)
++        for (size_t i = 0; i < session->GetOutputCount(); ++i) {
++            Ort::TypeInfo output_type = session->GetOutputTypeInfo(i);
++            auto info = output_type.GetTensorTypeAndShapeInfo();
++            if (i == 0) output_shape = info.GetShape();
++            output_is_float.push_back(info.GetElementType() == ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT);
++            auto output_name = session->GetOutputNameAllocated(i, allocator);
++            output_names.push_back(output_name.release());
++        }
+ 
+         action.resize(output_shape[1]);
+     }
+@@ -82,13 +97,19 @@ public:
+             input_tensors.push_back(std::move(input_tensor));
+         }
+ 
+-        // Run the model
+-        auto output_tensor = session->Run(Ort::RunOptions{nullptr}, input_names.data(), input_tensors.data(), input_tensors.size(), output_names.data(), 1);
++        // Run the model (all outputs)
++        auto output_tensor = session->Run(Ort::RunOptions{nullptr}, input_names.data(), input_tensors.data(), input_tensors.size(), output_names.data(), output_names.size());
+ 
+         // Copy output data
+         auto floatarr = output_tensor.front().GetTensorMutableData<float>();
+         std::lock_guard<std::mutex> lock(act_mtx_);
+         std::memcpy(action.data(), floatarr, output_shape[1] * sizeof(float));
++        for (size_t i = 1; i < output_tensor.size(); ++i) {
++            if (!output_is_float[i]) continue;
++            const size_t n = output_tensor[i].GetTensorTypeAndShapeInfo().GetElementCount();
++            const float* p = output_tensor[i].GetTensorMutableData<float>();
++            outputs[output_names[i]].assign(p, p + n);
++        }
+         return action;
+     }
+ 
+@@ -104,5 +125,6 @@ private:
+     std::vector<std::vector<int64_t>> input_shapes;
+     std::vector<int64_t> input_sizes;
+     std::vector<int64_t> output_shape;
++    std::vector<bool> output_is_float;
+ };
+ };
+\ No newline at end of file
+diff --git a/deploy/robots/g1/config/config.yaml b/deploy/robots/g1/config/config.yaml
+index a440807..ff86e66 100644
+--- a/deploy/robots/g1/config/config.yaml
++++ b/deploy/robots/g1/config/config.yaml
+@@ -12,10 +12,20 @@ FSM:
+       id: 5
+       type: Mimic
+ 
++    # the safe recovery filter: the command comes from a motion file or from a teleoperation stream
++    Recovery_Motion:
++      id: 6
++      type: SafeRecovery
++    Recovery_Teleop:
++      id: 7
++      type: SafeRecovery
++
+ 
+   Passive:
+     transitions: 
+       FixStand: LT + up.on_pressed
++    key_transitions:   # keyboard (the terminal running g1_ctrl): single characters
++      FixStand: "f"
+     mode: [
+       1,1,1,1,1,1,
+       1,1,1,1,1,1,
+@@ -36,6 +46,12 @@ FSM:
+     transitions: 
+       Passive: LT + B.on_pressed
+       Velocity: RT + A.on_pressed
++      Recovery_Motion: RB + X.on_pressed
++      Recovery_Teleop: RB + Y.on_pressed
++    key_transitions:
++      Passive: "p"
++      Recovery_Motion: "1"
++      Recovery_Teleop: "5"
+ 
+     kp: [
+       100,100,100,150,40,40,
+@@ -80,3 +96,47 @@ FSM:
+     policy_dir: config/policy/mimic/dance1_subject2/
+     time_start: 0.0
+     time_end: 1000.0
++
++
++  # The safe recovery filter. Its states leave only to Passive (LT + B, or p). The latch turns on once h_hat >= 0 and holds
++  # until latch_reset (joystick), latch_reset_key (keyboard), or until the state is left. Each run writes
++  # log/<state>_<time>.csv (h_hat, latch, raw sensors, actions; and the 635 network inputs if log_obs).
++  # A motion file should start from the FixStand pose with the pelvis upright. Its last frame is held at the end.
++  Recovery_Motion:
++    transitions:
++      Passive: LT + B.on_pressed
++    key_transitions:
++      Passive: "p"
++    policy_dir: config/policy/safe_recovery/
++    policy_file: exported/policy_deploy.onnx
++    motion_file: config/policy/safe_recovery/params/motion.npz
++    time_start: 0.0
++    hold_last_frame: true
++    latch_reset: LB + Y.on_pressed
++    latch_reset_key: "r"
++    log: true
++    log_obs: true
++
++  # Live teleoperation. Each tick takes the newest MimicObs_ frame on the topic: the policy's 23 joints (by joint_ids_map) and the
++  # pelvis roll, pitch and yaw (yaw summed from yaw_vel). When the stream is stale (timestamp_us 0, or no frame for
++  # stale_ms) the command blends to the default pose over blend_s and holds it, and blends back when frames return. On entry
++  # it blends from the measured pose over entry_s. Joint speeds are finite differences of the command, clamped to dq_max.
++  Recovery_Teleop:
++    transitions:
++      Passive: LT + B.on_pressed
++    key_transitions:
++      Passive: "p"
++    policy_dir: config/policy/safe_recovery/
++    policy_file: exported/policy_deploy.onnx
++    command: teleop
++    teleop:
++      topic: rt/mimic_obs
++      stale_ms: 200.0
++      blend_s: 1.0
++      entry_s: 1.0
++      dq_max: 10.0
++      yaw_rate_max: 3.0
++    latch_reset: LB + Y.on_pressed
++    latch_reset_key: "r"
++    log: true
++    log_obs: true
+diff --git a/deploy/robots/g1/main.cpp b/deploy/robots/g1/main.cpp
+index faa6d97..d7048a5 100644
+--- a/deploy/robots/g1/main.cpp
++++ b/deploy/robots/g1/main.cpp
+@@ -3,6 +3,7 @@
+ #include "FSM/State_FixStand.h"
+ #include "FSM/State_RLBase.h"
+ #include "State_Mimic.h"
++#include "State_SafeRecovery.h"
+ 
+ std::unique_ptr<LowCmd_t> FSMState::lowcmd = nullptr;
+ std::shared_ptr<LowState_t> FSMState::lowstate = nullptr;
+@@ -51,6 +52,9 @@ int main(int argc, char** argv)
+     std::cout << "Press [L2 + Up] to enter FixStand mode.\n";
+     std::cout << "And then press [R2 + A] to start controlling the robot.\n";
+     std::cout << "And then press [R1 + A/B/Y/X] to control the robot dance.\n";
++    std::cout << "Safe recovery filter: from FixStand press [RB + X] (keyboard: 1) for Recovery_Motion,\n";
++    std::cout << "  or [RB + Y] (keyboard: 5) for Recovery_Teleop. [LB + Y] (keyboard: r) resets the latch,\n";
++    std::cout << "  [LT + B] (keyboard: p) goes to Passive. Keyboard f: FixStand from Passive.\n";
+ 
+     while (true)
+     {

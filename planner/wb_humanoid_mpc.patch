@@ -1,0 +1,308 @@
+diff --git a/humanoid_nmpc/humanoid_centroidal_mpc/src/CentroidalMpcInterface.cpp b/humanoid_nmpc/humanoid_centroidal_mpc/src/CentroidalMpcInterface.cpp
+index 9984b48..cc204be 100644
+--- a/humanoid_nmpc/humanoid_centroidal_mpc/src/CentroidalMpcInterface.cpp
++++ b/humanoid_nmpc/humanoid_centroidal_mpc/src/CentroidalMpcInterface.cpp
+@@ -191,6 +191,13 @@ void CentroidalMpcInterface::setupOptimalControlProblem() {
+   // Constraint terms
+   EndEffectorKinematicsWeights footTrackingCostWeights =
+       EndEffectorKinematicsWeights::getWeights(taskFile_, "task_space_foot_cost_weights.", verbose_);
++  // the hand (contact 2) has its own task-space weights when the task file gives them (task_space_hand_cost_weights)
++  boost::property_tree::ptree ptWeights;
++  boost::property_tree::read_info(taskFile_, ptWeights);
++  const EndEffectorKinematicsWeights handTrackingCostWeights =
++      loadData::containsPtreeValueFind(ptWeights, "task_space_hand_cost_weights")
++          ? EndEffectorKinematicsWeights::getWeights(taskFile_, "task_space_hand_cost_weights.", verbose_)
++          : footTrackingCostWeights;
+ 
+   // check for mimic joints
+   boost::property_tree::ptree pt;
+@@ -206,11 +213,16 @@ void CentroidalMpcInterface::setupOptimalControlProblem() {
+                                                                   modelSettings_.recompileLibrariesCppAd, modelSettings_.verboseCppAd));
+ 
+     problemPtr_->softConstraintPtr->add(footName + "_frictionForceCone", factory.getFrictionForceConeConstraint(i));
+-    problemPtr_->softConstraintPtr->add(footName + "_contactMomentXY",
+-                                        factory.getContactMomentXYConstraint(i, footName + "_contact_moment_XY_constraint"));
++    if (i < 2) {  // the hand: this rule lives in the contact's own frame, which is level for a flat foot but not for a
++                  // forearm on the floor; the hand's moment rule is written in the world frame by the caller instead
++      problemPtr_->softConstraintPtr->add(footName + "_contactMomentXY",
++                                          factory.getContactMomentXYConstraint(i, footName + "_contact_moment_XY_constraint"));
++    }
+     problemPtr_->equalityConstraintPtr->add(footName + "_zeroWrench", factory.getZeroWrenchConstraint(i));
+     problemPtr_->equalityConstraintPtr->add(footName + "_zeroVelocity", getStanceFootConstraint(*eeKinematicsPtr, i));
+-    problemPtr_->equalityConstraintPtr->add(footName + "_normalVelocity", getNormalVelocityConstraint(*eeKinematicsPtr, i));
++    if (i < 2) {  // the hand (index 2) starts in the air and has no swing plan; its height is handled by the touchdown rules
++      problemPtr_->equalityConstraintPtr->add(footName + "_normalVelocity", getNormalVelocityConstraint(*eeKinematicsPtr, i));
++    }
+     if (hasMimicJoints) {
+       problemPtr_->equalityConstraintPtr->add(footName + "_kneeJointMimic", getJointMimicConstraint(i));
+     }
+@@ -218,9 +230,12 @@ void CentroidalMpcInterface::setupOptimalControlProblem() {
+     std::string footTrackingCostName = footName + "_TaskSpaceKinematicsCost";
+ 
+     problemPtr_->costPtr->add(footTrackingCostName, std::unique_ptr<StateInputCost>(new CentroidalMpcEndEffectorFootCost(
+-                                                        *referenceManagerPtr_, footTrackingCostWeights, *pinocchioInterfacePtr_,
++                                                        *referenceManagerPtr_, (i == 2 ? handTrackingCostWeights : footTrackingCostWeights), *pinocchioInterfacePtr_,
+                                                         *mpcRobotModelADPtr_, i, footTrackingCostName, modelSettings_)));
+-    problemPtr_->costPtr->add(footName + "_ExternalTorqueQuadraticCost", factory.getExternalTorqueQuadraticCost(i));
++    if (i < 2) {  // the hand: this cost weights its torques along the gait phase with a foot swing spline (SplineCpg),
++                  // which does not exist for a contact that starts in the air; the arm gets no such cost for now
++      problemPtr_->costPtr->add(footName + "_ExternalTorqueQuadraticCost", factory.getExternalTorqueQuadraticCost(i));
++    }
+   }
+ 
+   // Pre-computation
+@@ -260,7 +275,8 @@ std::unique_ptr<StateInputConstraint> CentroidalMpcInterface::getStanceFootConst
+   return std::unique_ptr<StateInputConstraint>(
+       new ZeroVelocityConstraintCppAd(*referenceManagerPtr_, eeKinematics, contactPointIndex,
+                                       eeZeroVelConConfig(modelSettings_.footConstraintConfig.positionErrorGain_z,
+-                                                         modelSettings_.footConstraintConfig.orientationErrorGain)));
++                                                         (contactPointIndex == 2 ? 0.0 : modelSettings_.footConstraintConfig.orientationErrorGain))  // the hand: a point contact, no plane alignment
++                                          ));
+ }
+ 
+ /******************************************************************************************************/
+diff --git a/humanoid_nmpc/humanoid_common_mpc/include/humanoid_common_mpc/common/Types.h b/humanoid_nmpc/humanoid_common_mpc/include/humanoid_common_mpc/common/Types.h
+index b5ae1af..c910095 100644
+--- a/humanoid_nmpc/humanoid_common_mpc/include/humanoid_common_mpc/common/Types.h
++++ b/humanoid_nmpc/humanoid_common_mpc/include/humanoid_common_mpc/common/Types.h
+@@ -89,7 +89,7 @@ using ad_quaternion_t = QUATERNION_T<ad_scalar_t>;
+ */
+ /******************************************************************************************************/
+ 
+-constexpr size_t N_CONTACTS = 2;
++constexpr size_t N_CONTACTS = 3;  // left foot, right foot, and the hand (three-point stance)
+ 
+ template <typename T>
+ using feet_array_t = std::array<T, N_CONTACTS>;
+@@ -97,7 +97,7 @@ using feet_array_t = std::array<T, N_CONTACTS>;
+ template <typename T>
+ using feet_vec_t = std::vector<T>;
+ 
+-using contact_flag_t = feet_array_t<bool>;  // describes which feet are in contacts [left_contact, right_contact]
++using contact_flag_t = feet_array_t<bool>;  // which contacts are planted: [left foot, right foot, hand]
+ 
+ constexpr size_t CONTACT_WRENCH_DIM = 6;
+ 
+diff --git a/humanoid_nmpc/humanoid_common_mpc/include/humanoid_common_mpc/gait/MotionPhaseDefinition.h b/humanoid_nmpc/humanoid_common_mpc/include/humanoid_common_mpc/gait/MotionPhaseDefinition.h
+index 3cf08f7..9c5b5c2 100644
+--- a/humanoid_nmpc/humanoid_common_mpc/include/humanoid_common_mpc/gait/MotionPhaseDefinition.h
++++ b/humanoid_nmpc/humanoid_common_mpc/include/humanoid_common_mpc/gait/MotionPhaseDefinition.h
+@@ -44,73 +44,39 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ 
+ namespace ocs2::humanoid {
+ 
+-enum ModeNumber {  // {LF, RF}
++enum ModeNumber {  // bit 1: left foot (LF), bit 0: right foot (RF), bit 2: the hand (H). 0-3 are the two-feet modes as before.
+   FLY = 0,
+   RF = 1,
+   LF = 2,
+   STANCE = 3,
++  FLY_H = 4,
++  RF_H = 5,
++  LF_H = 6,
++  STANCE_H = 7,
+ };
+ 
+-/******************************************************************************************************/
+-/******************************************************************************************************/
+-/******************************************************************************************************/
+ inline contact_flag_t modeNumber2StanceLeg(const size_t& modeNumber) {
+-  contact_flag_t stanceLegs;  // {LF, RF}
+-
+-  switch (modeNumber) {
+-    case 0:
+-      stanceLegs = contact_flag_t{false, false};
+-      break;  // 0:  0-leg-stance
+-    case 1:
+-      stanceLegs = contact_flag_t{false, true};
+-      break;  // 1:  RH
+-    case 2:
+-      stanceLegs = contact_flag_t{true, false};
+-      break;  // 2:  LH
+-    case 3:
+-      stanceLegs = contact_flag_t{true, true};
+-      break;  // 3:  LH, RH
+-  }
+-
++  contact_flag_t stanceLegs;  // {LF, RF, hand}
++  stanceLegs[0] = (modeNumber >> 1) & 1;
++  stanceLegs[1] = modeNumber & 1;
++  stanceLegs[2] = (modeNumber >> 2) & 1;
+   return stanceLegs;
+ }
+ 
+-/******************************************************************************************************/
+-/******************************************************************************************************/
+-/******************************************************************************************************/
+-
+ inline size_t stanceLeg2ModeNumber(const contact_flag_t& stanceLegs) {
+-  return static_cast<size_t>(static_cast<size_t>(stanceLegs[1]) + 2 * static_cast<size_t>(stanceLegs[0]));
++  return static_cast<size_t>(stanceLegs[1]) + 2 * static_cast<size_t>(stanceLegs[0]) + 4 * static_cast<size_t>(stanceLegs[2]);
+ }
+ 
+-/******************************************************************************************************/
+-/******************************************************************************************************/
+-/******************************************************************************************************/
+-
+ inline std::string modeNumber2String(const size_t& modeNumber) {
+-  // build the map from mode number to name
+-  std::map<size_t, std::string> modeToName;
+-  modeToName[FLY] = "FLY";
+-  modeToName[RF] = "RF";
+-  modeToName[LF] = "LF";
+-  modeToName[STANCE] = "STANCE";
+-
+-  return modeToName[modeNumber];
++  static const std::map<size_t, std::string> modeToName = {{FLY, "FLY"},     {RF, "RF"},     {LF, "LF"},     {STANCE, "STANCE"},
++                                                           {FLY_H, "FLY_H"}, {RF_H, "RF_H"}, {LF_H, "LF_H"}, {STANCE_H, "STANCE_H"}};
++  return modeToName.at(modeNumber);
+ }
+ 
+-/******************************************************************************************************/
+-/******************************************************************************************************/
+-/******************************************************************************************************/
+-
+ inline size_t string2ModeNumber(const std::string& modeString) {
+-  // build the map from name to mode number
+-  std::map<std::string, size_t> nameToMode;
+-  nameToMode["FLY"] = FLY;
+-  nameToMode["RF"] = RF;
+-  nameToMode["LF"] = LF;
+-  nameToMode["STANCE"] = STANCE;
+-
+-  return nameToMode[modeString];
++  static const std::map<std::string, size_t> nameToMode = {{"FLY", FLY},     {"RF", RF},     {"LF", LF},     {"STANCE", STANCE},
++                                                           {"FLY_H", FLY_H}, {"RF_H", RF_H}, {"LF_H", LF_H}, {"STANCE_H", STANCE_H}};
++  return nameToMode.at(modeString);  // an unknown name is an error, not FLY
+ }
+ 
+ }  // namespace ocs2::humanoid
+\ No newline at end of file
+diff --git a/humanoid_nmpc/humanoid_common_mpc/src/HumanoidCostConstraintFactory.cpp b/humanoid_nmpc/humanoid_common_mpc/src/HumanoidCostConstraintFactory.cpp
+index e89cab1..e4d5e26 100644
+--- a/humanoid_nmpc/humanoid_common_mpc/src/HumanoidCostConstraintFactory.cpp
++++ b/humanoid_nmpc/humanoid_common_mpc/src/HumanoidCostConstraintFactory.cpp
+@@ -239,6 +239,9 @@ std::unique_ptr<StateInputCost> HumanoidCostConstraintFactory::getExternalTorque
+   if (contactPointIndex == 1) {
+     fieldName = "right_leg_torque_cost.";
+   }
++  if (contactPointIndex == 2) {
++    fieldName = "hand_torque_cost.";
++  }
+   ExternalTorqueQuadraticCostAD::Config config = ExternalTorqueQuadraticCostAD::loadConfigFromFile(taskFile_, fieldName, verbose_);
+   return std::make_unique<ExternalTorqueQuadraticCostAD>(contactPointIndex, config, *referenceManagerPtr_, *pinocchioInterfacePtr_,
+                                                          *mpcRobotModelADPtr_, modelSettings_);
+diff --git a/humanoid_nmpc/humanoid_common_mpc/src/contact/ContactCenterPoint.cpp b/humanoid_nmpc/humanoid_common_mpc/src/contact/ContactCenterPoint.cpp
+index 6f59ec9..25b66e0 100644
+--- a/humanoid_nmpc/humanoid_common_mpc/src/contact/ContactCenterPoint.cpp
++++ b/humanoid_nmpc/humanoid_common_mpc/src/contact/ContactCenterPoint.cpp
+@@ -46,15 +46,17 @@ ContactCenterPoint ContactCenterPoint::loadContactCenterPoint(const std::string&
+   boost::property_tree::ptree pt;
+   boost::property_tree::read_info(taskFile, pt);
+   const std::string prefix = "contacts.";
+-
++  // a contact may have its own offset from its parent joint (contacts.contact_frame_translation_<index>); otherwise all share one
++  const std::string own = prefix + "contact_frame_translation_" + std::to_string(contactIndex);
++  const std::string trans = pt.get_child_optional(own) ? own : prefix + "contact_frame_translation";
+   scalar_t x, y, z;
+   if (verbose) {
+     std::cerr << "\n #### Contact Center Point Settings: ";
+     std::cerr << "\n #### =============================================================================\n";
+   }
+-  loadData::loadPtreeValue(pt, x, prefix + "contact_frame_translation.x", verbose);
+-  loadData::loadPtreeValue(pt, y, prefix + "contact_frame_translation.y", verbose);
+-  loadData::loadPtreeValue(pt, z, prefix + "contact_frame_translation.z", verbose);
++  loadData::loadPtreeValue(pt, x, trans + ".x", verbose);
++  loadData::loadPtreeValue(pt, y, trans + ".y", verbose);
++  loadData::loadPtreeValue(pt, z, trans + ".z", verbose);
+ 
+   if (verbose) {
+     std::cerr << " #### =============================================================================\n";
+diff --git a/humanoid_nmpc/humanoid_common_mpc/src/contact/ContactRectangle.cpp b/humanoid_nmpc/humanoid_common_mpc/src/contact/ContactRectangle.cpp
+index 9c2c015..8afb436 100644
+--- a/humanoid_nmpc/humanoid_common_mpc/src/contact/ContactRectangle.cpp
++++ b/humanoid_nmpc/humanoid_common_mpc/src/contact/ContactRectangle.cpp
+@@ -64,7 +64,9 @@ ContactRectangle ContactRectangle::loadContactRectangle(const std::string& taskF
+   boost::property_tree::ptree pt;
+   boost::property_tree::read_info(taskFile, pt);
+   const std::string prefix = "contacts.";
+-
++  // a contact may have its own rectangle (contacts.contact_rectangle_<index>, e.g. a palm); otherwise all share one
++  const std::string own = prefix + "contact_rectangle_" + std::to_string(contactIndex);
++  const std::string rect = pt.get_child_optional(own) ? own : prefix + "contact_rectangle";
+   scalar_t x_min = 0;
+   scalar_t x_max = 0;
+   scalar_t y_min = 0;
+@@ -74,11 +76,11 @@ ContactRectangle ContactRectangle::loadContactRectangle(const std::string& taskF
+     std::cerr << "\n #### Contact Rectangle Settings: ";
+     std::cerr << "\n #### =============================================================================\n";
+   }
+-  loadData::loadPtreeValue(pt, x_min, prefix + "contact_rectangle.x_min", verbose);
+-  loadData::loadPtreeValue(pt, x_max, prefix + "contact_rectangle.x_max", verbose);
+-  loadData::loadPtreeValue(pt, y_min, prefix + "contact_rectangle.y_min", verbose);
+-  loadData::loadPtreeValue(pt, y_max, prefix + "contact_rectangle.y_max", verbose);
+-  loadData::loadPtreeValue(pt, scaleFactor, prefix + "contact_rectangle.scale_factor", verbose);
++  loadData::loadPtreeValue(pt, x_min, rect + ".x_min", verbose);
++  loadData::loadPtreeValue(pt, x_max, rect + ".x_max", verbose);
++  loadData::loadPtreeValue(pt, y_min, rect + ".y_min", verbose);
++  loadData::loadPtreeValue(pt, y_max, rect + ".y_max", verbose);
++  loadData::loadPtreeValue(pt, scaleFactor, rect + ".scale_factor", verbose);
+ 
+   if (verbose) {
+     std::cerr << " #### =============================================================================\n";
+diff --git a/humanoid_nmpc/humanoid_common_mpc/src/gait/GaitScheduleUpdater.cpp b/humanoid_nmpc/humanoid_common_mpc/src/gait/GaitScheduleUpdater.cpp
+index df4b740..27c659a 100644
+--- a/humanoid_nmpc/humanoid_common_mpc/src/gait/GaitScheduleUpdater.cpp
++++ b/humanoid_nmpc/humanoid_common_mpc/src/gait/GaitScheduleUpdater.cpp
+@@ -58,7 +58,7 @@ void GaitScheduleUpdater::updateGaitSchedule(std::shared_ptr<GaitSchedule>& gait
+   if (it == modeSchedule.eventTimes.end()) {
+     nextEventTime = finalTime;
+   } else {
+-    if (modeSchedule.modeAtTime(*it) == LF) {
++    if ((modeSchedule.modeAtTime(*it) & 3) == LF) {
+       nextEventTime = *(it - 1);
+     } else {
+       nextEventTime = *it;
+diff --git a/humanoid_nmpc/humanoid_common_mpc/src/reference_manager/SwitchedModelReferenceManager.cpp b/humanoid_nmpc/humanoid_common_mpc/src/reference_manager/SwitchedModelReferenceManager.cpp
+index ed73351..76947d5 100644
+--- a/humanoid_nmpc/humanoid_common_mpc/src/reference_manager/SwitchedModelReferenceManager.cpp
++++ b/humanoid_nmpc/humanoid_common_mpc/src/reference_manager/SwitchedModelReferenceManager.cpp
+@@ -64,12 +64,12 @@ scalar_t SwitchedModelReferenceManager::getPhaseVariable(scalar_t time) const {
+   scalar_t nextEventTime = *it;
+   scalar_t prevEventTime = *(it - 1);
+ 
+-  if (modeSchedule_.modeAtTime(time) == LF) {
++  if ((modeSchedule_.modeAtTime(time) & 3) == LF) {
+     return (0.5 * (time - prevEventTime) / (nextEventTime - prevEventTime));
+-  } else if (modeSchedule_.modeAtTime(time) == RF) {
++  } else if ((modeSchedule_.modeAtTime(time) & 3) == RF) {
+     return (0.5 + 0.5 * (time - prevEventTime) / (nextEventTime - prevEventTime));
+   } else {
+-    if (modeSchedule_.modeAtTime(prevEventTime - 0.01) == LF) {
++    if ((modeSchedule_.modeAtTime(prevEventTime - 0.01) & 3) == LF) {
+       return 0.5;
+     } else {
+       return 0;
+diff --git a/humanoid_nmpc/humanoid_common_mpc/src/swing_foot_planner/SwingTrajectoryPlanner.cpp b/humanoid_nmpc/humanoid_common_mpc/src/swing_foot_planner/SwingTrajectoryPlanner.cpp
+index 8737109..1662c46 100644
+--- a/humanoid_nmpc/humanoid_common_mpc/src/swing_foot_planner/SwingTrajectoryPlanner.cpp
++++ b/humanoid_nmpc/humanoid_common_mpc/src/swing_foot_planner/SwingTrajectoryPlanner.cpp
+@@ -120,6 +120,18 @@ void SwingTrajectoryPlanner::update(const ModeSchedule& modeSchedule,
+     for (int p = 0; p < modeSequence.size(); ++p) {
+       const int swingStartIndex = startTimesIndices[j][p];
+       const int swingFinalIndex = finalTimesIndices[j][p];
++      if (j >= 2 && !eesContactFlagStocks[j][p]) {
++        // The hand (contact 2) starts in the air and gets no swing plan: it has no take-off time, and its rules do not use
++        // this trajectory (no normal-velocity rule). A constant placeholder keeps the bookkeeping valid, like a stance leg.
++        const scalar_t height = touchDownHeightSequence[j][p];
++        const CubicSpline::Node a{0.0, height, 0.0};
++        const CubicSpline::Node b{1.0, height, 0.0};
++        feetHeightTrajectories_[j].emplace_back(a, height, b);
++        const CubicSpline::Node ia{0.0, 1.0, 0.0};
++        const CubicSpline::Node ib{1.0, 1.0, 0.0};
++        impactProximityTrajectories_[j].emplace_back(ia, 1.0, ib);
++        continue;
++      }
+       checkThatIndicesAreValid(j, p, swingStartIndex, swingFinalIndex, modeSequence);
+ 
+       const scalar_t swingStartTime = eventTimes[swingStartIndex];

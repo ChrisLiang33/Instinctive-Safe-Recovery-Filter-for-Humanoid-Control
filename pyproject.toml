@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "safe-recovery"
+version = "1.0.0"
+description = "Instinctive safe recovery filter for the Unitree G1: a motion tracker that catches its own falls"
+readme = "README.md"
+requires-python = ">=3.11"
+# The simulator comes from unitree_rl_mjlab (mjlab, mujoco-warp, rsl-rl-lib, torch). Install that first; see README.md.
+dependencies = ["numpy", "scipy", "pandas"]
+
+[project.optional-dependencies]
+export = ["onnx"]
+video = ["imageio", "imageio-ffmpeg", "pillow"]
+
+[tool.setuptools.packages.find]
+include = ["safe_recovery*"]
+
+[tool.setuptools.package-data]
+safe_recovery = ["robot/*.csv"]

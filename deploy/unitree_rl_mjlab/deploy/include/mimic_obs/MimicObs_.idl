@@ -1,0 +1,9 @@
+// One teleoperation command on DDS topic rt/mimic_obs, in the layout of TWIST2's 35-number mimic frame.
+// MimicObs_.hpp is the C++ type for this IDL.
+@final
+struct MimicObs_
+{
+  long long timestamp_us;     // microseconds when sent; 0 = stale or invalid
+  float action_mimic[35];     // [vx, vy, z, roll, pitch, yaw_vel, 29 joint angles in motor order]
+  boolean valid;              // not used by the robot; timestamp_us carries validity
+};

@@ -1,0 +1,19 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+.DS_Store
+
+# data and results
+data/
+runs/
+results/
+*.npz
+*.pt
+*.onnx
+*.mp4
+
+# planner build output
+build/
+install/
+log/
+generated/

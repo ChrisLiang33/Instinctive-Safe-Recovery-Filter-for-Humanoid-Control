@@ -1,0 +1,61 @@
+# The student policy on the G1 with 29 motors. It drives 23 of them (joint_ids_map, in the policy's joint order); the six wrist
+# motors are braced and held (hold_joint_*). Stiffness and damping list all 29 motors in motor order.
+joint_ids_map: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 22, 23, 24, 25]
+step_dt: 0.02
+stiffness: [40.17923863450712, 99.09842777666111, 40.17923863450712, 99.09842777666111, 28.50124619574858, 28.50124619574858, 40.17923863450712, 99.09842777666111, 40.17923863450712, 99.09842777666111, 28.50124619574858, 28.50124619574858, 40.17923863450712, 28.50124619574858, 28.50124619574858, 14.25062309787429, 14.25062309787429, 14.25062309787429, 14.25062309787429, 14.3, 16.8, 16.8, 14.25062309787429, 14.25062309787429, 14.25062309787429, 14.25062309787429, 14.3, 16.8, 16.8]
+damping: [2.557889775413375, 6.308801853496639, 2.557889775413375, 6.308801853496639, 1.814445686584846, 1.814445686584846, 2.557889775413375, 6.308801853496639, 2.557889775413375, 6.308801853496639, 1.814445686584846, 1.814445686584846, 2.557889775413375, 1.814445686584846, 1.814445686584846, 0.907222843292423, 0.907222843292423, 0.907222843292423, 0.907222843292423, 0.9, 1.1, 1.1, 0.907222843292423, 0.907222843292423, 0.907222843292423, 0.907222843292423, 0.9, 1.1, 1.1]
+default_joint_pos: [-0.10000000149011612, 0.0, 0.0, 0.30000001192092896, -0.20000000298023224, 0.0, -0.10000000149011612, 0.0, 0.0, 0.30000001192092896, -0.20000000298023224, 0.0, 0.0, 0.0, 0.0, 0.3499999940395355, 0.18000000715255737, 0.0, 0.8700000047683716, 0.3499999940395355, -0.18000000715255737, 0.0, 0.8700000047683716]
+hold_joint_ids: [19, 20, 21, 26, 27, 28]
+hold_joint_pos: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+commands: {}
+actions:
+  JointPositionAction:
+    clip: null
+    joint_names: [.*]
+    scale: [0.5475464463233948, 0.3506614565849304, 0.5475464463233948, 0.3506614565849304, 0.4385773241519928, 0.4385773241519928, 0.5475464463233948, 0.3506614565849304, 0.5475464463233948, 0.3506614565849304, 0.4385773241519928, 0.4385773241519928, 0.5475464463233948, 0.4385773241519928, 0.4385773241519928, 0.4385773241519928, 0.4385773241519928, 0.4385773241519928, 0.4385773241519928, 0.4385773241519928, 0.4385773241519928, 0.4385773241519928, 0.4385773241519928]
+    offset: [-0.10000000149011612, 0.0, 0.0, 0.30000001192092896, -0.20000000298023224, 0.0, -0.10000000149011612, 0.0, 0.0, 0.30000001192092896, -0.20000000298023224, 0.0, 0.0, 0.0, 0.0, 0.3499999940395355, 0.18000000715255737, 0.0, 0.8700000047683716, 0.3499999940395355, -0.18000000715255737, 0.0, 0.8700000047683716]
+    joint_ids: null
+observations:
+  obs:                       # ONNX input 'obs' [1, 635]: 5 ticks of 127, oldest first, tick by tick
+    use_gym_history: true
+    recovery_motion_command:       # 46: the command's 23 joint angles, then its 23 joint speeds
+      params: {}
+      clip: null
+      scale: null
+      history_length: 5
+    recovery_motion_anchor_ori_b:  # 6: the command's torso seen from the robot's torso (pelvis IMU x waist yaw, roll, pitch)
+      params: {}
+      clip: null
+      scale: null
+      history_length: 5
+    base_ang_vel:            # 3: pelvis IMU gyro, rad/s
+      params: {}
+      clip: null
+      scale: null
+      history_length: 5
+    joint_pos_rel:           # 23: angle minus default_joint_pos
+      params: {}
+      clip: null
+      scale: null
+      history_length: 5
+    joint_vel_rel:           # 23: rad/s
+      params: {}
+      clip: null
+      scale: null
+      history_length: 5
+    last_action:             # 23: last tick's action (raw, before scale)
+      params: {}
+      clip: null
+      scale: null
+      history_length: 5
+    projected_gravity:       # 3: gravity in the pelvis IMU frame
+      params: {}
+      clip: null
+      scale: null
+      history_length: 5
+  latch:                     # ONNX input 'latch' [1, 1]: the latch bit (State_SafeRecovery feeds latch_out back)
+    recovery_latch:                # 1: 0 until h_hat >= 0, then 1 until reset
+      params: {}
+      clip: null
+      scale: null
+      history_length: 1
