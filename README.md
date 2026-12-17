@@ -129,7 +129,7 @@ Unitree's `g1_ctrl`.
 
 ## Licence
 
-Copyright 2026 the authors of *Instinctive Safe Recovery Filter for Humanoid Control*.
+Copyright 2026 Xianmai Liang and Ryan Cosner.
 
 This code is released under the [Apache License 2.0](LICENSE). Parts that come from other projects keep their own licences and
 copyright, listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
