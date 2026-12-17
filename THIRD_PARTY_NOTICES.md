@@ -1,5 +1,7 @@
 # Third-party material
 
+The code of this repository is under the [Apache License 2.0](LICENSE). The material below comes from others and keeps its own licence.
+
 ## Included in this repository, in changed form
 
 | Files | Based on | Licence |

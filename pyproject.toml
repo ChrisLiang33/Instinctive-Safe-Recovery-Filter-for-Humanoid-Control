@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=64"]
+requires = ["setuptools>=77.0.3"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,6 +7,8 @@ name = "safe-recovery"
 version = "1.0.0"
 description = "Instinctive safe recovery filter for the Unitree G1: a motion tracker that catches its own falls"
 readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md", "licenses/*.txt"]
 requires-python = ">=3.11"
 # The simulator comes from unitree_rl_mjlab (mjlab, mujoco-warp, rsl-rl-lib, torch). Install that first; see README.md.
 dependencies = ["numpy", "scipy", "pandas"]

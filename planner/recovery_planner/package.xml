@@ -4,7 +4,7 @@
   <version>0.0.1</version>
   <description>Contact-implicit trajectory optimization of fall recoveries for the Unitree G1: centroidal dynamics on a spring floor, solved with OCS2's SQP solver.</description>
   <maintainer email="noreply@example.com">Instinctive Safe Recovery Filter authors</maintainer>
-  <license>see the repository</license>
+  <license>Apache-2.0</license>
 
   <buildtool_depend>ament_cmake</buildtool_depend>
   <depend>ocs2_core</depend>
