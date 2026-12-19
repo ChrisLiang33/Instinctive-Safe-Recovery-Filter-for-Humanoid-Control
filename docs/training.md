@@ -18,7 +18,7 @@ The short recipe below is the pipeline as we would run it today. The section aft
 **Hardware.** We trained on one NVIDIA RTX 5090 (32 GB) with 4,096 robots in parallel. Distillation took about half an hour.
 
 **Conventions**
-- h < 0 is safe, h > 0 is unsafe.
+- h < 0 is safe, h > 0 is unsafe. This is the opposite of the paper's sign: the code's h is minus the paper's h.
 - `runs/<name>/` in the current folder holds each training run. RSL-RL writes `model_<iteration>.pt` there. A fine-tuning run keeps counting
   iterations from the run that it starts from.
 - `base.pt`, `tracker.pt`, `backup.pt` and `map.pt` below stand for the paths of the checkpoints that you picked. Leave checkpoints in their run folder: the scripts

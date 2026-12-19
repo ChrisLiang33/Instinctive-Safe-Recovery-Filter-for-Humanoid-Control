@@ -20,7 +20,8 @@ At run time the whole filter is **one small network** that reads only the robot'
 | 3. Boundary-aware tracker | A motion tracker rewarded for slowing down near the edge of the safe set, trained with the switch to the backup in the loop. | [`safe_recovery/tracker/`](safe_recovery/tracker) |
 | 4. Student | Stages 1 to 3 distilled with DAgger into one network that needs no state estimate. | [`safe_recovery/student/`](safe_recovery/student) |
 
-**The sign of h.** h < 0 is safe, h = 0 is the boundary, h > 0 is unsafe.
+**The sign of h.** In the code and in this README, h < 0 is safe, h = 0 is the boundary, h > 0 is unsafe. The paper uses the
+standard sign of a control barrier value function instead, h > 0 safe, so the code's h is minus the paper's h.
 
 **The switch.** The teacher of stage 4 blends from the tracker to the backup policy as h goes from -0.03 to 0. Once h reaches 0, a latch keeps
 the backup policy in charge until the operator resets it. The student gives its own estimate of h and has the same latch.
